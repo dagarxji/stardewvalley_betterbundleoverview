@@ -10,6 +10,7 @@ namespace BetterBundleOverview;
 internal sealed class ModEntry : Mod
 {
     private readonly Dictionary<string, Item> itemCache = new();
+    private Item? hoveredOverviewItem;
 
     public override void Entry(IModHelper helper)
     {
@@ -28,12 +29,24 @@ internal sealed class ModEntry : Mod
         // Display items are cheap to recreate and this prevents stale cache entries
         // if another mod changes bundle data between menu instances.
         this.itemCache.Clear();
+        this.hoveredOverviewItem = null;
     }
 
     private void OnRenderingActiveMenu(object? sender, RenderingActiveMenuEventArgs e)
     {
-        if (TryGetOverview(out JunimoNoteMenu? menu))
-            ApplyBundleLayout(menu);
+        if (!TryGetOverview(out JunimoNoteMenu? menu))
+        {
+            this.hoveredOverviewItem = null;
+            return;
+        }
+
+        ApplyBundleLayout(menu);
+
+        // JunimoNoteMenu already exposes hoveredItem, which Lookup Anything knows
+        // how to inspect. Populate it for our custom overview icons so F1 lookups
+        // work exactly like they do for items on Stardew's normal bundle page.
+        this.hoveredOverviewItem = GetHoveredOverviewItem(menu);
+        menu.hoveredItem = this.hoveredOverviewItem;
     }
 
     private void OnRenderedActiveMenu(object? sender, RenderedActiveMenuEventArgs e)
@@ -43,8 +56,19 @@ internal sealed class ModEntry : Mod
 
         DrawRequirements(menu, e.SpriteBatch);
 
+        // Show the item name using Stardew's normal hover-text style. Drawing this
+        // after our icons keeps the tooltip above the custom overview content.
+        if (this.hoveredOverviewItem is not null)
+        {
+            IClickableMenu.drawHoverText(
+                e.SpriteBatch,
+                this.hoveredOverviewItem.DisplayName,
+                Game1.dialogueFont
+            );
+        }
+
         // The vanilla menu already drew its cursor before RenderedActiveMenu fired.
-        // Draw it once more so our ingredient icons never cover it.
+        // Draw it once more so our ingredient icons/tooltip never cover it.
         menu.drawMouse(e.SpriteBatch);
     }
 
@@ -161,6 +185,58 @@ internal sealed class ModEntry : Mod
         }
     }
 
+    private Item? GetHoveredOverviewItem(JunimoNoteMenu menu)
+    {
+        // Vault bundles don't display ingredient icons on the overview.
+        if (menu.whichArea == 4)
+            return null;
+
+        OverviewLayout layout = GetLayout(menu);
+        int mouseX = Game1.getOldMouseX();
+        int mouseY = Game1.getOldMouseY();
+
+        for (int bundleIndex = 0; bundleIndex < menu.bundles.Count; bundleIndex++)
+        {
+            Bundle bundle = menu.bundles[bundleIndex];
+            int ingredientCount = bundle.ingredients.Count;
+            if (ingredientCount == 0)
+                continue;
+
+            int rowY = layout.Top + bundleIndex * layout.RowHeight;
+            int rowCenterY = rowY + layout.RowHeight / 2;
+
+            int availableWidth = Math.Max(48, layout.Right - layout.ItemsX);
+            float slotWidth = Math.Min(64f, availableWidth / (float)Math.Max(1, ingredientCount));
+            float iconPixels = Math.Clamp(slotWidth - 8f, 32f, 54f);
+
+            for (int ingredientIndex = 0; ingredientIndex < ingredientCount; ingredientIndex++)
+            {
+                float slotX = layout.ItemsX + ingredientIndex * slotWidth;
+                Vector2 itemPos = new(
+                    slotX + (slotWidth - iconPixels) / 2f,
+                    rowCenterY - iconPixels / 2f
+                );
+
+                // Use the same bounds as the completion highlight, with a small
+                // margin around uncompleted icons too so hovering isn't finicky.
+                Rectangle hoverBounds = new(
+                    (int)itemPos.X - 4,
+                    (int)itemPos.Y - 4,
+                    (int)iconPixels + 8,
+                    (int)iconPixels + 8
+                );
+
+                if (hoverBounds.Contains(mouseX, mouseY))
+                {
+                    BundleIngredientDescription ingredient = bundle.ingredients[ingredientIndex];
+                    return GetDisplayItem(bundle, ingredientIndex, ingredient);
+                }
+            }
+        }
+
+        return null;
+    }
+
     private Item GetDisplayItem(Bundle bundle, int ingredientIndex, BundleIngredientDescription ingredient)
     {
         string id = JunimoNoteMenu.GetRepresentativeItemId(ingredient);
@@ -212,7 +288,7 @@ internal sealed class ModEntry : Mod
 
         int packageX = menu.xPositionOnScreen + 84;
         int infoX = packageX + 84;
-        int itemsX = infoX + 116;
+        int itemsX = infoX + 136;
         int right = menu.xPositionOnScreen + menu.width - 72;
 
         return new OverviewLayout(top, rowHeight, packageX, infoX, itemsX, right);
