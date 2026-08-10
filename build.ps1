@@ -11,7 +11,7 @@ try {
 
     $distRoot = Join-Path $PSScriptRoot "dist"
     $modRoot = Join-Path $distRoot "BetterBundleOverview"
-    $zip = Join-Path $distRoot "BetterBundleOverview-0.1.0.zip"
+    $zip = Join-Path $distRoot "BetterBundleOverview-0.2.0.zip"
 
     Remove-Item $modRoot -Recurse -Force -ErrorAction SilentlyContinue
     New-Item $modRoot -ItemType Directory -Force | Out-Null
